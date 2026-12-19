@@ -1018,10 +1018,11 @@ router.get('/finance/history/:type/:id', requireAuth, requireRole(['ADMIN']), as
 // ==========================================
 router.get('/finance/cod-summary', requireAuth, requireRole(['ADMIN']), async (req: AuthenticatedRequest, res) => {
     try {
+        // athome_bookings has no payment_method column — every at-home
+        // booking is COD-only now, so no filter is needed here.
         const { data: atHome, error: atHomeError } = await supabase
             .from('athome_bookings')
-            .select('total_amount, payment_status')
-            .eq('payment_method', 'COD');
+            .select('total_amount, payment_status');
 
         if (atHomeError) throw atHomeError;
 

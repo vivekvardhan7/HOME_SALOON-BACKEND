@@ -86,7 +86,7 @@ router.patch('/:id/mark-cod-collected', requireAuth, async (req: AuthenticatedRe
 
         const { data: booking, error: fetchError } = await supabase
             .from('athome_bookings')
-            .select('id, payment_method, payment_status')
+            .select('id, payment_status')
             .eq('id', id)
             .single();
 
@@ -94,8 +94,8 @@ router.patch('/:id/mark-cod-collected', requireAuth, async (req: AuthenticatedRe
             return res.status(404).json({ success: false, message: 'Booking not found' });
         }
 
-        if (booking.payment_method !== 'COD') {
-            return res.status(400).json({ success: false, message: 'This booking is not a COD payment' });
+        if (booking.payment_status === 'SUCCESS') {
+            return res.status(400).json({ success: false, message: 'This booking is already marked as collected' });
         }
 
         const { data: updated, error } = await supabase

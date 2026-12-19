@@ -1042,7 +1042,6 @@ router.post('/athome/book', requireAuth, requireRole(['CUSTOMER']), async (req: 
           slot,
           preferences: preferences || {},
           address,
-          payment_method: 'COD',
           payment_status: 'COD_PENDING',
           status: 'PENDING',
           created_at: new Date().toISOString()
