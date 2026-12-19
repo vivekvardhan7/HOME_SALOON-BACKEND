@@ -27,9 +27,16 @@ router.get('/', async (req, res) => {
       .range(Number(offset), Number(offset) + Number(limit) - 1);
 
     if (search) {
-      const searchStr = String(search);
-      // Case-insensitive partial match on shopname, description, or city
-      query = query.or(`shopname.ilike.%${searchStr}%,description.ilike.%${searchStr}%,city.ilike.%${searchStr}%`);
+      // Strip characters that are meaningful in PostgREST's or()/ilike syntax
+      // (comma, parens separate filter clauses; % and _ are ILIKE wildcards)
+      // so user input can't inject extra filter conditions or patterns.
+      const searchStr = String(search)
+        .replace(/[,()]/g, '')
+        .replace(/[%_]/g, '\\$&');
+      if (searchStr) {
+        // Case-insensitive partial match on shopname, description, or city
+        query = query.or(`shopname.ilike.%${searchStr}%,description.ilike.%${searchStr}%,city.ilike.%${searchStr}%`);
+      }
     }
 
     const { data: vendors, error } = await query;
