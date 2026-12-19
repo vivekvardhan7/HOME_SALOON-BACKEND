@@ -1013,4 +1013,57 @@ router.get('/finance/history/:type/:id', requireAuth, requireRole(['ADMIN']), as
     }
 });
 
+// ==========================================
+// 10. COD SUMMARY (Cash on Delivery tracking)
+// ==========================================
+router.get('/finance/cod-summary', requireAuth, requireRole(['ADMIN']), async (req: AuthenticatedRequest, res) => {
+    try {
+        const { data: atHome, error: atHomeError } = await supabase
+            .from('athome_bookings')
+            .select('total_amount, payment_status')
+            .eq('payment_method', 'COD');
+
+        if (atHomeError) throw atHomeError;
+
+        const { data: atSalon, error: atSalonError } = await supabase
+            .from('vendor_orders')
+            .select('total_amount, payment_status')
+            .eq('payment_method', 'COD');
+
+        if (atSalonError) throw atSalonError;
+
+        const summarize = (rows: any[] | null, collectedStatus: string) => {
+            const list = rows || [];
+            const pending = list.filter((r) => r.payment_status !== collectedStatus);
+            const collected = list.filter((r) => r.payment_status === collectedStatus);
+            return {
+                pending_count: pending.length,
+                pending_amount: pending.reduce((sum, r) => sum + (Number(r.total_amount) || 0), 0),
+                collected_count: collected.length,
+                collected_amount: collected.reduce((sum, r) => sum + (Number(r.total_amount) || 0), 0),
+            };
+        };
+
+        const atHomeSummary = summarize(atHome, 'SUCCESS');
+        const atSalonSummary = summarize(atSalon, 'COD_COLLECTED');
+
+        res.json({
+            success: true,
+            data: {
+                at_home: atHomeSummary,
+                at_salon: atSalonSummary,
+                total: {
+                    pending_count: atHomeSummary.pending_count + atSalonSummary.pending_count,
+                    pending_amount: atHomeSummary.pending_amount + atSalonSummary.pending_amount,
+                    collected_count: atHomeSummary.collected_count + atSalonSummary.collected_count,
+                    collected_amount: atHomeSummary.collected_amount + atSalonSummary.collected_amount,
+                }
+            }
+        });
+    } catch (error: any) {
+        console.error('COD summary error:', error);
+        res.status(500).json({ success: false, message: error.message });
+    }
+});
+
 export default router;

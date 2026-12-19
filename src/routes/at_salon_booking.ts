@@ -10,7 +10,7 @@ router.post('/', async (req, res) => {
 
     try {
         // 1. Read Payload (Frontend sends nested objects)
-        const { vendorId, customer, appointment, services, totalAmount, paymentMethod } = req.body;
+        const { vendorId, customer, appointment, services, totalAmount } = req.body;
 
         console.log('Payload:', JSON.stringify(req.body, null, 2));
 
@@ -23,7 +23,9 @@ router.post('/', async (req, res) => {
 
         // 3. Generate Mock Data
         const transactionId = `MOCK_TXN_${Date.now()}`;
-        const paymentStatus = 'PAID';
+        // COD is the only payment method for now; cash is collected at the
+        // appointment and an admin marks it COD_COLLECTED afterwards.
+        const paymentStatus = 'COD_PENDING';
 
         const inputTotal = Number(totalAmount);
         // Calculation: 16% VAT derived from Total (Inclusive)
@@ -53,7 +55,7 @@ router.post('/', async (req, res) => {
             vendor_payout_amount: vendorPayoutAmount,
 
             payment_status: paymentStatus,
-            payment_method: paymentMethod || 'MOCK',
+            payment_method: 'COD',
             transaction_id: transactionId,
             booking_status: 'CONFIRMED',
             appointment_type: 'AT_SALON', // Explicit requirement

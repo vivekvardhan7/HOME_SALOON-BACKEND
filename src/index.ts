@@ -93,6 +93,7 @@ import adminRoutes from './routes/admin';
 import adminBeauticianRoutes from './routes/admin-beauticians'; // Added
 import customerRoutes from './routes/customer';
 import adminAtHomeBookingsRoutes from './routes/admin-athome-bookings';
+import adminSalonBookingsRoutes from './routes/admin-salon-bookings';
 import catalogRoutes from './routes/catalog';
 import adminAtSalonServicesRoutes from './routes/adminAtSalonServices';
 import vendorEmployeesRoutes from "./routes/vendor-employees";
@@ -134,6 +135,7 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/admin', adminAtSalonServicesRoutes);
 app.use('/api/admin/beauticians', adminBeauticianRoutes); // Added new route for Phase 3
 app.use('/api/admin/athome-bookings', adminAtHomeBookingsRoutes); // Added new route for At-Home Full View
+app.use('/api/admin/salon-bookings', adminSalonBookingsRoutes); // COD migration: admin view for at-salon bookings
 app.use('/api/customer', customerRoutes);
 app.use('/api/catalog', catalogRoutes);
 app.use('/api/invoices', invoiceRoutes);

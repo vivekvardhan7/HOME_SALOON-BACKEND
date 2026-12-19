@@ -71,4 +71,55 @@ router.get('/', requireAuth, async (req: AuthenticatedRequest, res) => {
     }
 });
 
+// PATCH /api/admin/athome-bookings/:id/mark-cod-collected
+// Admin-only: confirms cash was actually received for a COD booking.
+// Sets payment_status to SUCCESS so it also flows into the existing
+// finance/commission calculations, which already filter on SUCCESS.
+router.patch('/:id/mark-cod-collected', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const userRole = req.user?.role?.toUpperCase();
+    if (userRole !== 'ADMIN') {
+        return res.status(403).json({ success: false, message: 'Unauthorized' });
+    }
+
+    try {
+        const { id } = req.params;
+
+        const { data: booking, error: fetchError } = await supabase
+            .from('athome_bookings')
+            .select('id, payment_method, payment_status')
+            .eq('id', id)
+            .single();
+
+        if (fetchError || !booking) {
+            return res.status(404).json({ success: false, message: 'Booking not found' });
+        }
+
+        if (booking.payment_method !== 'COD') {
+            return res.status(400).json({ success: false, message: 'This booking is not a COD payment' });
+        }
+
+        const { data: updated, error } = await supabase
+            .from('athome_bookings')
+            .update({ payment_status: 'SUCCESS' })
+            .eq('id', id)
+            .select()
+            .single();
+
+        if (error) throw error;
+
+        await supabase.from('booking_live_updates').insert({
+            booking_id: id,
+            status: 'COD_COLLECTED',
+            message: 'Cash payment confirmed received by admin.',
+            updated_by: req.user?.id,
+            customer_visible: false
+        });
+
+        res.json({ success: true, data: updated });
+    } catch (error: any) {
+        console.error('Error marking COD collected:', error);
+        res.status(500).json({ success: false, message: 'Failed to update payment status', error: error.message });
+    }
+});
+
 export default router;
