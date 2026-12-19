@@ -2,6 +2,7 @@ import express from 'express';
 import { createClient } from '@supabase/supabase-js';
 import { requireAuth, requireRole } from '../middleware/auth';
 import type { AuthenticatedRequest } from '../middleware/auth';
+import { summarizeCod } from '../utils/codSummary';
 
 const router = express.Router();
 
@@ -1033,20 +1034,8 @@ router.get('/finance/cod-summary', requireAuth, requireRole(['ADMIN']), async (r
 
         if (atSalonError) throw atSalonError;
 
-        const summarize = (rows: any[] | null, collectedStatus: string) => {
-            const list = rows || [];
-            const pending = list.filter((r) => r.payment_status !== collectedStatus);
-            const collected = list.filter((r) => r.payment_status === collectedStatus);
-            return {
-                pending_count: pending.length,
-                pending_amount: pending.reduce((sum, r) => sum + (Number(r.total_amount) || 0), 0),
-                collected_count: collected.length,
-                collected_amount: collected.reduce((sum, r) => sum + (Number(r.total_amount) || 0), 0),
-            };
-        };
-
-        const atHomeSummary = summarize(atHome, 'SUCCESS');
-        const atSalonSummary = summarize(atSalon, 'COD_COLLECTED');
+        const atHomeSummary = summarizeCod(atHome, 'SUCCESS');
+        const atSalonSummary = summarizeCod(atSalon, 'COD_COLLECTED');
 
         res.json({
             success: true,
