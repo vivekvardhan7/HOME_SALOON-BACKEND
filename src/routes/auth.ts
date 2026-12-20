@@ -231,18 +231,16 @@ router.get('/vendor-status/:supabaseUserId', async (req, res) => {
   }
 });
 
-// Static admin credentials (legacy fallback for local testing)
-// MANAGER is now handled via system_credentials table
-const STATIC_USERS = {
-  'admin@homebonzenga.com': {
-    id: 'admin-static-id',
-    email: 'Admin@homebonzenga.com',
-    firstName: 'System',
-    lastName: 'Admin',
-    role: 'ADMIN',
-    status: 'ACTIVE',
-    password: 'Admin@19A', // Plain text for static comparison
-  }
+// Static admin login. Credential lives in ADMIN_EMAIL / ADMIN_PASSWORD_HASH
+// (env vars, never in source) and is checked with bcrypt, not a plaintext
+// equality check. MANAGER is handled separately via system_credentials table.
+const STATIC_ADMIN = {
+  id: 'admin-static-id',
+  email: process.env.ADMIN_EMAIL || '',
+  firstName: 'System',
+  lastName: 'Admin',
+  role: 'ADMIN',
+  status: 'ACTIVE',
 };
 
 // Login endpoint with role-based authentication
@@ -324,49 +322,37 @@ router.post('/login', rateLimitMiddleware, async (req, res) => {
     // ---------------------------------------------------------
     // 2. CHECK STATIC ADMIN
     // ---------------------------------------------------------
-    const staticUser = STATIC_USERS[emailLower as keyof typeof STATIC_USERS];
+    if (STATIC_ADMIN.email && emailLower === STATIC_ADMIN.email.toLowerCase()) {
+      const adminHash = process.env.ADMIN_PASSWORD_HASH;
+      const isMatch = !!adminHash && await bcrypt.compare(password, adminHash);
 
-    if (staticUser) {
-      // Check if password matches static user
-      if (password === staticUser.password) {
-        // Success - decrement rate limit counter
+      if (isMatch) {
         if (rateLimitInfo?.decrement) {
           rateLimitInfo.decrement();
         }
 
-        // Generate tokens
-        const tokens = generateTokens(staticUser);
+        const tokens = generateTokens(STATIC_ADMIN);
 
-        // Log successful attempt
         await logAccessAttempt(
-          staticUser.id,
+          STATIC_ADMIN.id,
           emailLower,
-          staticUser.role,
+          STATIC_ADMIN.role,
           true,
           'email_password',
           ip,
           userAgent
         );
 
-        // Return user without password
-        const { password: _, ...userWithoutPassword } = staticUser;
-
-        // Determine redirect path based on role (default to root for unknown roles)
-        const redirectPath = staticUser.role === 'ADMIN'
-          ? '/admin'
-          : `/${staticUser.role.toLowerCase()}`;
-
         return res.json({
-          user: userWithoutPassword,
+          user: STATIC_ADMIN,
           ...tokens,
-          redirectPath,
+          redirectPath: '/admin',
         });
       } else {
-        // Wrong password for static user
         await logAccessAttempt(
-          staticUser.id,
+          STATIC_ADMIN.id,
           emailLower,
-          staticUser.role,
+          STATIC_ADMIN.role,
           false,
           'email_password',
           ip,

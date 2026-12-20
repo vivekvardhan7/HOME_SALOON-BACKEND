@@ -250,8 +250,9 @@ router.post('/at-salon', async (req, res) => {
       }
     }
 
-    // 4. Mock Success Payment Logic
-    const paymentStatus = 'PAID';
+    // 4. COD only for now; cash is collected at the appointment and an
+    // admin marks it COD_COLLECTED afterwards.
+    const paymentStatus = 'COD_PENDING';
     const transactionId = `MOCK_${Date.now()}_${Math.random().toString(36).substring(7).toUpperCase()}`;
 
     // Standardized Financial Calculation (Reverse from Total)
@@ -278,7 +279,7 @@ router.post('/at-salon', async (req, res) => {
         vendor_payout_amount: financials.vendorPayout,
 
         payment_status: paymentStatus,
-        payment_method: 'MOCK', // As requested
+        payment_method: 'COD',
         transaction_id: transactionId,
         booking_status: 'CONFIRMED'
       })

@@ -97,6 +97,7 @@ import catalogRoutes from './routes/catalog';
 import adminAtSalonServicesRoutes from './routes/adminAtSalonServices';
 import vendorEmployeesRoutes from "./routes/vendor-employees";
 import atSalonBookingRoutes from './routes/at_salon_booking'; // IMPORT NEW ROUTE
+import siteFeedbackRoutes from './routes/site-feedback';
 
 import adminFinanceRoutes from './routes/admin-finance';
 
@@ -116,6 +117,7 @@ app.use('/api/config', publicConfigRoutes); // Public Config Endpoint
 app.use('/api/vendors', vendorRoutes);
 app.use('/api/bookings', bookingRoutes);
 app.use('/api/at-salon-booking', atSalonBookingRoutes); // MOUNT NEW ROUTE
+app.use('/api', siteFeedbackRoutes); // Contact form + newsletter signup
 app.use('/api/products', productsRoutes); // Legacy?
 app.use('/api/vendor', vendorProductsRoutes); // Mount products BEFORE vendor general routes to ensure priority
 app.use('/api/vendor', vendorServicesRoutes); // Mount services BEFORE vendor general routes to ensure priority

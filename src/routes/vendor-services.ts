@@ -48,37 +48,16 @@ router.get('/:vendorId/services', authenticate, async (req: AuthenticatedRequest
             return res.status(404).json({ message: 'Vendor not found' });
         }
 
-        // Fetch services from services table (services, not vendor_services? Check schema)
-        // User used 'vendor_services' in their code. But earlier 'vendor.ts' used 'services'.
-        // 'vendor.ts' (lines 260) -> supabase.from('services').
-        // User's code for 'vendor-services.ts' -> supabase.from('vendor_services').
-        // This is a discrepancy. I'll stick to 'services' table if that's what vendor.ts used, OR check if 'vendor_services' exists.
-        // User said "The following changes were made by the USER to ... vendor-services.ts" and it used 'vendor_services'.
-        // But `list_dir` showed `vendor.ts` exists and I read it, and it used `services`.
-        // If I use `vendor_services`, it might fail if the table doesn't exist.
-        // However, the User might have created a view or table?
-        // Given I previously read `vendor.ts` and it used `services` (view_file output Step 52 line 261: .from('services')),
-        // I should probably use `services`.
-        // BUT, maybe the User WANTS to use `vendor_services`? 
-        // User's code: `.from('vendor_services')`
-        // I'll check if `vendor_services` table exists? No easy way.
-        // I'll check `vendor.ts` again. The conflict resolution (Step 50) mentioned "update table names (e.g., services to vendor_services)".
-        // Ah! Conflict resolution summary said: "accepting the incoming changes that update table names (e.g., services to vendor_services)".
-        // So `services` table might have been RENAMED to `vendor_services`.
-        // But `vendor.ts` I read (Step 52) still says `.from('services')`.
-        // Maybe `vendor.ts` is outdated or merging failed to update it?
-        // OR `vendor_services` is the new table.
-        // I will use `vendor_services` as per User's code.
-
+        // 'vendor_services' is the live table (confirmed against the real
+        // database) — 'services' is a newer, currently-empty table that the
+        // customer-facing vendor detail route (vendor.ts) checks first and
+        // falls back from. See backend/README.md "Known architectural
+        // inconsistencies" for the full picture.
         const { data: services, error: servicesError } = await supabase
             .from('vendor_services')
             .select('*')
             .eq('vendor_id', vendor.id)
             .order('updated_at', { ascending: false });
-
-        // If error is "relation does not exist", fallback to 'services'?
-        // Cannot do that easily in one go.
-        // I'll assume User knows what they are doing with 'vendor_services'.
 
         if (servicesError) {
             // Fallback to 'services' if vendor_services not found (common issue during migration)

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { supabase } from '../lib/supabase';
 import { requireAuth, requireRole, AuthenticatedRequest, authenticateManager } from '../middleware/auth';
+import { sendBookingConfirmationEmail } from '../lib/customerEmails';
 
 
 const router = Router();
@@ -1042,7 +1043,7 @@ router.post('/athome/book', requireAuth, requireRole(['CUSTOMER']), async (req: 
           slot,
           preferences: preferences || {},
           address,
-          payment_status: 'SUCCESS',
+          payment_status: 'COD_PENDING',
           status: 'PENDING',
           created_at: new Date().toISOString()
         })
@@ -1087,15 +1088,16 @@ router.post('/athome/book', requireAuth, requireRole(['CUSTOMER']), async (req: 
         if (servicesError) throw servicesError;
       }
 
-      // 5. Insert Payment
+      // 5. Insert Payment (COD — cash collected at the appointment, admin
+      // marks it collected afterwards)
       const { error: paymentError } = await supabase
         .from('payments')
         .insert({
           booking_id: bookingId,
           customer_id: customerId,
           amount: totalPaidAmount,
-          payment_method: 'MOCK_CARD',
-          status: 'SUCCESS',
+          payment_method: 'COD',
+          status: 'COD_PENDING',
           created_at: new Date().toISOString()
         });
 
@@ -1106,14 +1108,29 @@ router.post('/athome/book', requireAuth, requireRole(['CUSTOMER']), async (req: 
         .from('booking_live_updates')
         .insert({
           booking_id: booking.id,
-          status: 'PAYMENT_SUCCESSFUL',
-          message: `Payment of $${totalPaidAmount.toFixed(2)} (inc. $${vatAmount.toFixed(2)} VAT) verified.`,
+          status: 'BOOKING_CONFIRMED',
+          message: `Booking confirmed. $${totalPaidAmount.toFixed(2)} (inc. $${vatAmount.toFixed(2)} VAT) due in cash on completion.`,
           updated_by: customerId,
           customer_visible: true
         });
 
-      // --- SEND EMAIL NOTIFICATION (Simplified) ---
-      // ... (Email logic omitted for brevity)
+      // --- SEND EMAIL NOTIFICATION ---
+      if (req.user!.email) {
+        const customerEmail = req.user!.email;
+        supabase
+          .from('users')
+          .select('first_name')
+          .eq('id', customerId)
+          .single()
+          .then(({ data: customerUser }) => {
+            sendBookingConfirmationEmail({
+              to: customerEmail,
+              customerName: customerUser?.first_name || customerEmail.split('@')[0],
+              bookingId: booking.id,
+              totalAmount: totalPaidAmount
+            }).catch((err) => console.error('Failed to send booking confirmation email:', err));
+          });
+      }
 
       await supabase.rpc('commit');
 
