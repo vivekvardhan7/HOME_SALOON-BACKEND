@@ -1,11 +1,37 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import jwt, { type Secret, type SignOptions } from 'jsonwebtoken';
+import { createClient } from '@supabase/supabase-js';
 import { rateLimitMiddleware } from '../lib/rateLimiter';
 import { supabase } from '../lib/supabase';
+import { sendVendorApplicationReceivedEmail } from '../lib/vendorEmails';
 import crypto from 'crypto';
 
 const router = express.Router();
+
+// Password verification uses its own short-lived client rather than the
+// shared service-role `supabase` singleton. signInWithPassword() sets a
+// session on whatever client instance calls it; doing that on the shared
+// singleton (used for privileged admin/service-role queries everywhere else
+// in the app) would make later requests on that client use the just-logged-in
+// user's session/RLS instead of the service role, and would race across
+// concurrent logins since the client is a module-level singleton.
+const verifyPassword = async (
+  email: string,
+  password: string
+): Promise<{ matches: boolean; emailConfirmed: boolean }> => {
+  const authClient = createClient(
+    process.env.SUPABASE_URL || '',
+    process.env.SUPABASE_ANON_KEY || '',
+    { auth: { autoRefreshToken: false, persistSession: false } }
+  );
+  const { data, error } = await authClient.auth.signInWithPassword({ email, password });
+  if (error) {
+    console.log(`🔑 Password verification failed for ${email}: ${error.message}`);
+    return { matches: false, emailConfirmed: false };
+  }
+  return { matches: true, emailConfirmed: !!data.user?.email_confirmed_at };
+};
 
 // Helper function to get client IP and user agent
 const getClientInfo = (req: express.Request) => {
@@ -191,6 +217,32 @@ router.post('/register-vendor', async (req, res) => {
       message: 'Internal server error during vendor registration',
       error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
+  }
+});
+
+// Vendor signup actually happens client-side via supabase.auth.signUp() (see
+// SupabaseAuthContext.registerVendorAccount), not through /register-vendor
+// above. The frontend calls this endpoint right after that succeeds, just to
+// send the "application received" email — same mail system as customer emails.
+router.post('/vendor-application-received', async (req, res) => {
+  try {
+    const { email, firstName, shopName } = req.body;
+
+    if (!email) {
+      return res.status(400).json({ success: false, message: 'Email is required' });
+    }
+
+    await sendVendorApplicationReceivedEmail({
+      to: email,
+      firstName: firstName || 'there',
+      shopName: shopName || 'your shop'
+    });
+
+    res.json({ success: true });
+  } catch (error: any) {
+    console.error('Failed to send vendor application received email:', error);
+    // Non-critical — don't fail the signup flow over an email hiccup.
+    res.json({ success: false });
   }
 });
 
@@ -385,6 +437,24 @@ router.post('/login', rateLimitMiddleware, async (req, res) => {
 
     const user = userRes.data;
 
+    // Verify password via Supabase Auth (the users table has no password
+    // column of its own — real credentials live in Supabase's auth.users).
+    // This check was previously missing entirely for CUSTOMER/VENDOR logins,
+    // which let anyone log in to any account knowing only the email.
+    const { matches: passwordMatches, emailConfirmed } = await verifyPassword(emailLower, password);
+    if (!passwordMatches) {
+      await logAccessAttempt(
+        user.id,
+        emailLower,
+        user.role,
+        false,
+        'email_password',
+        ip,
+        userAgent
+      );
+      return res.status(401).json({ message: 'Invalid credentials' });
+    }
+
     // Check if user is active
     if (user.status === 'PENDING_VERIFICATION') {
       await logAccessAttempt(
@@ -415,8 +485,11 @@ router.post('/login', rateLimitMiddleware, async (req, res) => {
       return res.status(403).json({ message: 'Account is not active' });
     }
 
-    // CHECK VERIFICATION (For all users except maybe Admin if checking database?)
-    if (user.email_verified === false) {
+    // CHECK VERIFICATION — use Supabase Auth's real confirmation status, not
+    // the `email_verified` column below: that column is only ever set at
+    // signup time and nothing updates it when the user actually clicks the
+    // confirmation link, since that happens inside Supabase Auth itself.
+    if (!emailConfirmed) {
       await logAccessAttempt(
         user.id,
         emailLower,
@@ -430,6 +503,14 @@ router.post('/login', rateLimitMiddleware, async (req, res) => {
         message: 'Please verify your email to continue',
         code: 'EMAIL_NOT_VERIFIED'
       });
+    }
+
+    // Self-heal the stale column now that we know the real status, so other
+    // code paths reading `email_verified` directly (e.g. vendor profile) stay
+    // in sync too.
+    if (user.email_verified === false) {
+      supabase.from('users').update({ email_verified: true }).eq('id', user.id)
+        .then(() => {}, (err) => console.error('Failed to sync email_verified flag:', err));
     }
 
     // Success - decrement rate limit counter
