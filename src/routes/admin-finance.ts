@@ -16,6 +16,20 @@ const getCurrentMonth = () => {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 };
 
+// Sums base/gross for a list of bookings, falling back to total/1.16 as the
+// base when base_amount wasn't stored (legacy rows created before VAT was
+// tracked separately).
+const sumBaseGross = (rows: any[], totalKey: string) => {
+    return rows.reduce((acc, row) => {
+        const totalStored = Number(row[totalKey]) || 0;
+        const base = row.base_amount !== null && row.base_amount !== undefined
+            ? Number(row.base_amount)
+            : (totalStored / 1.16);
+        const vat = base * 0.16;
+        return { base: acc.base + base, gross: acc.gross + base + vat };
+    }, { base: 0, gross: 0 });
+};
+
 // ==========================================
 // 1. OVERALL FINANCIAL SUMMARY
 // ==========================================
@@ -351,12 +365,17 @@ router.get('/finance/vendors', requireAuth, requireRole(['ADMIN']), async (req: 
             .eq('entity_type', 'VENDOR')
             .eq('month', mt);
 
-        // 3. Get Payouts
+        // 3. Get Payouts (this month, and lifetime for the all-time total)
         const { data: payouts } = await supabase
             .from('payout_transactions')
             .select('entity_id, net_paid')
             .eq('entity_type', 'VENDOR')
             .eq('month', mt);
+
+        const { data: lifetimePayouts } = await supabase
+            .from('payout_transactions')
+            .select('entity_id, net_paid')
+            .eq('entity_type', 'VENDOR');
 
         // 4. Get Subscriptions
         const { data: subs } = await supabase
@@ -387,72 +406,41 @@ router.get('/finance/vendors', requireAuth, requireRole(['ADMIN']), async (req: 
             .gte('created_at', startDate)
             .lt('created_at', endDate);
 
-        // C. Counts (from COMPLETED only)
-        const { data: salonCounts } = await supabase
+        // Lifetime (all-time, no month filter) versions of the same sources,
+        // so the admin can see total owed across every month, not just the
+        // one selected - nothing marks a booking "COMPLETED" anywhere in the
+        // app, so "services" is counted as any paid/confirmed booking instead.
+        const { data: lifetimeSalonOrders } = await supabase
             .from('vendor_orders')
-            .select('vendor_id')
-            .eq('booking_status', 'COMPLETED')
-            .gte('created_at', startDate)
-            .lt('created_at', endDate);
+            .select('vendor_id, total_amount, base_amount')
+            .in('booking_status', ['CONFIRMED', 'PAID', 'COMPLETED']);
 
-        const { data: appCounts } = await supabase
+        const { data: lifetimeAppBookings } = await supabase
             .from('bookings')
-            .select('vendorId, vendor_id')
-            .eq('status', 'COMPLETED')
-            .gte('created_at', startDate)
-            .lt('created_at', endDate);
+            .select('vendorId, vendor_id, total, base_amount')
+            .eq('payment_status', 'SUCCESS');
 
 
         // Aggregation
         const result = vendors?.map(v => {
             const vid = v.id;
 
-            // A. Money (Live)
-            // Salon
+            // A. Money (Live) - This Month
             const salonBookingsForVendor = salonOrders?.filter(o => o.vendor_id === vid) || [];
-
-            // Calc Base & Gross strictly from Base
-            const salonFinancials = salonBookingsForVendor.reduce((acc, o) => {
-                const totalStored = Number(o.total_amount) || 0;
-                // If base is present, use it. If not, assume totalStored included VAT (Legacy safe assumption)
-                const base = o.base_amount !== null ? Number(o.base_amount) : (totalStored / 1.16);
-                const vat = base * 0.16;
-                const total = base + vat;
-                return {
-                    base: acc.base + base,
-                    gross: acc.gross + total
-                };
-            }, { base: 0, gross: 0 });
-
-            const salonBase = salonFinancials.base;
-            const salonGross = salonFinancials.gross;
-
-            // App
             const appBookingsForVendor = appBookings?.filter((b: any) => (b.vendorId === vid || b.vendor_id === vid)) || [];
 
-            const appFinancials = appBookingsForVendor.reduce((acc, b) => {
-                const totalStored = Number(b.total) || 0;
-                const base = b.base_amount !== null ? Number(b.base_amount) : (totalStored / 1.16);
-                const vat = base * 0.16;
-                const total = base + vat;
-                return {
-                    base: acc.base + base,
-                    gross: acc.gross + total
-                };
-            }, { base: 0, gross: 0 });
+            const salonFinancials = sumBaseGross(salonBookingsForVendor, 'total_amount');
+            const appFinancials = sumBaseGross(appBookingsForVendor, 'total');
 
-            const appBase = appFinancials.base;
-            const appGross = appFinancials.gross;
+            const totalGross = salonFinancials.gross + appFinancials.gross;
+            const totalBase = salonFinancials.base + appFinancials.base;
 
-            const totalGross = salonGross + appGross; // Total Revenue (Base + VAT)
-            const totalBase = salonBase + appBase;    // Base Only
+            // B. Services count - a "service" is any paid/confirmed booking
+            // this month (nothing in the app ever marks a booking
+            // "COMPLETED", so that status can never be used here).
+            const totalServices = salonBookingsForVendor.length + appBookingsForVendor.length;
 
-            // B. Counts (Live)
-            const salonCount = salonCounts?.filter(c => c.vendor_id === vid).length || 0;
-            const appCount = appCounts?.filter((c: any) => (c.vendorId === vid || c.vendor_id === vid)).length || 0;
-            const totalServices = salonCount + appCount;
-
-            // C. Financials
+            // C. Financials (this month)
             const gross = totalGross;
             const commission = totalBase * 0.15; // 15% of Base
             const netPayable = totalBase * 0.85; // 85% of Based on Base
@@ -460,6 +448,17 @@ router.get('/finance/vendors', requireAuth, requireRole(['ADMIN']), async (req: 
             const totalPaid = payouts?.filter(p => p.entity_id === vid).reduce((sum, p) => sum + (Number(p.net_paid) || 0), 0) || 0;
             const balance = netPayable - totalPaid;
             const sub = subs?.find(s => s.entity_id === vid);
+
+            // D. Lifetime (all-time) totals, so nothing owed from an earlier
+            // month gets missed just because this view is month-scoped.
+            const lifetimeSalonForVendor = lifetimeSalonOrders?.filter(o => o.vendor_id === vid) || [];
+            const lifetimeAppForVendor = lifetimeAppBookings?.filter((b: any) => (b.vendorId === vid || b.vendor_id === vid)) || [];
+            const lifetimeSalonFinancials = sumBaseGross(lifetimeSalonForVendor, 'total_amount');
+            const lifetimeAppFinancials = sumBaseGross(lifetimeAppForVendor, 'total');
+            const lifetimeBase = lifetimeSalonFinancials.base + lifetimeAppFinancials.base;
+            const lifetimeGross = lifetimeSalonFinancials.gross + lifetimeAppFinancials.gross;
+            const lifetimeNetPayable = lifetimeBase * 0.85;
+            const lifetimePaid = lifetimePayouts?.filter(p => p.entity_id === vid).reduce((sum, p) => sum + (Number(p.net_paid) || 0), 0) || 0;
 
             return {
                 id: vid,
@@ -472,6 +471,14 @@ router.get('/finance/vendors', requireAuth, requireRole(['ADMIN']), async (req: 
                     net_payable: netPayable,
                     paid: totalPaid,
                     balance: balance
+                },
+                lifetime: {
+                    total_services: lifetimeSalonForVendor.length + lifetimeAppForVendor.length,
+                    gross: lifetimeGross,
+                    commission: lifetimeBase * 0.15,
+                    net_payable: lifetimeNetPayable,
+                    paid: lifetimePaid,
+                    balance: lifetimeNetPayable - lifetimePaid
                 },
                 subscription: {
                     status: sub?.status || 'UNPAID',
@@ -526,12 +533,17 @@ router.get('/finance/beauticians', requireAuth, requireRole(['ADMIN']), async (r
             .eq('entity_type', 'BEAUTICIAN')
             .eq('month', mt);
 
-        // 4. Get Payouts
+        // 4. Get Payouts (this month, and lifetime for the all-time total)
         const { data: payouts } = await supabase
             .from('payout_transactions')
             .select('entity_id, net_paid')
             .eq('entity_type', 'BEAUTICIAN')
             .eq('month', mt);
+
+        const { data: lifetimePayouts } = await supabase
+            .from('payout_transactions')
+            .select('entity_id, net_paid')
+            .eq('entity_type', 'BEAUTICIAN');
 
         // =================================================================================
         // CORE FINANCE CALCULATION (LIVE - STRICT CASH BASIS)
@@ -547,53 +559,26 @@ router.get('/finance/beauticians', requireAuth, requireRole(['ADMIN']), async (r
             .gte('created_at', startDate)
             .lt('created_at', endDate);
 
-        // Service Counts (Completed only)
-        const { data: completedStats } = await supabase
+        // Lifetime (all-time, no month filter) version of the same source,
+        // so the admin can see total owed across every month. "Services" is
+        // counted as any paid booking - nothing in the app ever marks a
+        // booking "COMPLETED", so that status can never be used here.
+        const { data: lifetimeBookings } = await supabase
             .from('athome_bookings')
-            .select('assigned_beautician_id')
-            .eq('status', 'COMPLETED')
-            .gte('created_at', startDate)
-            .lt('created_at', endDate);
-
-        // Lifetime Counts (for display consistency)
-        const { data: lifetimeStats } = await supabase
-            .from('athome_bookings')
-            .select('assigned_beautician_id')
-            .eq('status', 'COMPLETED');
-
+            .select('assigned_beautician_id, total_amount, base_amount')
+            .eq('payment_status', 'SUCCESS');
 
         const result = beauticians?.map(b => {
             const bid = b.id;
             const name = b.name || 'Unknown';
 
-            // A. Money (Live)
+            // A. Money (Live) - This Month
             const beauticianBookings = liveBookings?.filter((bk: any) => bk.assigned_beautician_id === bid) || [];
-
-            // Calc Base & Gross strictly from Base
-            const beauticianFinancials = beauticianBookings.reduce((acc, bk) => {
-                const totalStored = Number(bk.total_amount) || 0;
-                // Fallback for legacy: total stored was inclusive, so base = total / 1.16
-                const base = bk.base_amount !== null ? Number(bk.base_amount) : (totalStored / 1.16);
-                const vat = base * 0.16;
-                const total = base + vat;
-                return {
-                    base: acc.base + base,
-                    gross: acc.gross + total
-                };
-            }, { base: 0, gross: 0 });
-
+            const beauticianFinancials = sumBaseGross(beauticianBookings, 'total_amount');
             const monthlyBase = beauticianFinancials.base;
-            const monthlyGross = beauticianFinancials.gross;
 
-            // B. Counts
-            const monthlyCount = completedStats
-                ?.filter((bk: any) => bk.assigned_beautician_id === bid).length || 0;
-
-            const lifetimeCount = lifetimeStats
-                ?.filter((bk: any) => bk.assigned_beautician_id === bid).length || 0;
-
-            // C. Financials
-            const gross = monthlyGross;
+            // C. Financials (this month)
+            const gross = beauticianFinancials.gross;
             const commission = monthlyBase * 0.15; // 15% of Base
             const netPayable = monthlyBase * 0.85; // 85% of Based on Base
 
@@ -601,18 +586,31 @@ router.get('/finance/beauticians', requireAuth, requireRole(['ADMIN']), async (r
             const balance = netPayable - totalPaid;
             const sub = subs?.find(s => s.entity_id === bid);
 
+            // D. Lifetime (all-time) totals
+            const lifetimeBeauticianBookings = lifetimeBookings?.filter((bk: any) => bk.assigned_beautician_id === bid) || [];
+            const lifetimeFinancials = sumBaseGross(lifetimeBeauticianBookings, 'total_amount');
+            const lifetimeNetPayable = lifetimeFinancials.base * 0.85;
+            const lifetimePaid = lifetimePayouts?.filter(p => p.entity_id === bid).reduce((sum, p) => sum + (Number(p.net_paid) || 0), 0) || 0;
+
             return {
                 id: bid,
                 name: name,
                 type: 'BEAUTICIAN',
                 financials: {
-                    total_services: lifetimeCount, // Lifetime count for display
-                    monthly_services_count: monthlyCount, // Available if needed
+                    total_services: beauticianBookings.length,
                     gross: gross,
                     commission: commission,
                     net_payable: netPayable,
                     paid: totalPaid,
                     balance: balance
+                },
+                lifetime: {
+                    total_services: lifetimeBeauticianBookings.length,
+                    gross: lifetimeFinancials.gross,
+                    commission: lifetimeFinancials.base * 0.15,
+                    net_payable: lifetimeNetPayable,
+                    paid: lifetimePaid,
+                    balance: lifetimeNetPayable - lifetimePaid
                 },
                 subscription: {
                     status: sub?.status || 'UNPAID',
