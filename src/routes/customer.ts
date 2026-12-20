@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { supabase } from '../lib/supabase';
 import { requireAuth, requireRole, AuthenticatedRequest, authenticateManager } from '../middleware/auth';
+import { sendBookingConfirmationEmail } from '../lib/customerEmails';
 
 
 const router = Router();
@@ -1113,8 +1114,23 @@ router.post('/athome/book', requireAuth, requireRole(['CUSTOMER']), async (req: 
           customer_visible: true
         });
 
-      // --- SEND EMAIL NOTIFICATION (Simplified) ---
-      // ... (Email logic omitted for brevity)
+      // --- SEND EMAIL NOTIFICATION ---
+      if (req.user!.email) {
+        const customerEmail = req.user!.email;
+        supabase
+          .from('users')
+          .select('first_name')
+          .eq('id', customerId)
+          .single()
+          .then(({ data: customerUser }) => {
+            sendBookingConfirmationEmail({
+              to: customerEmail,
+              customerName: customerUser?.first_name || customerEmail.split('@')[0],
+              bookingId: booking.id,
+              totalAmount: totalPaidAmount
+            }).catch((err) => console.error('Failed to send booking confirmation email:', err));
+          });
+      }
 
       await supabase.rpc('commit');
 

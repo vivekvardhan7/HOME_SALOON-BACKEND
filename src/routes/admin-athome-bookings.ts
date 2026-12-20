@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { supabase } from '../lib/supabase';
 import { requireAuth, requireRole, AuthenticatedRequest } from '../middleware/auth';
+import { sendPaymentCollectedThankYouEmail } from '../lib/customerEmails';
 
 const router = Router();
 
@@ -86,7 +87,7 @@ router.patch('/:id/mark-cod-collected', requireAuth, async (req: AuthenticatedRe
 
         const { data: booking, error: fetchError } = await supabase
             .from('athome_bookings')
-            .select('id, payment_status')
+            .select('id, payment_status, customer_id, total_amount')
             .eq('id', id)
             .single();
 
@@ -114,6 +115,21 @@ router.patch('/:id/mark-cod-collected', requireAuth, async (req: AuthenticatedRe
             updated_by: req.user?.id,
             customer_visible: false
         });
+
+        const { data: customer } = await supabase
+            .from('users')
+            .select('email, first_name')
+            .eq('id', booking.customer_id)
+            .single();
+
+        if (customer?.email) {
+            sendPaymentCollectedThankYouEmail({
+                to: customer.email,
+                customerName: customer.first_name || customer.email.split('@')[0],
+                bookingId: id,
+                totalAmount: Number(booking.total_amount) || 0
+            }).catch((err) => console.error('Failed to send thank-you email:', err));
+        }
 
         res.json({ success: true, data: updated });
     } catch (error: any) {

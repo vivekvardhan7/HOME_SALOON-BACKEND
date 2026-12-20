@@ -1,6 +1,7 @@
 
 import { Router } from 'express';
 import { supabase } from '../lib/supabase';
+import { sendBookingConfirmationEmail } from '../lib/customerEmails';
 
 const router = Router();
 
@@ -77,6 +78,15 @@ router.post('/', async (req, res) => {
 
         const bookingId = data.id;
         console.log('Booking created successfully:', bookingId);
+
+        if (customer.email) {
+            sendBookingConfirmationEmail({
+                to: customer.email,
+                customerName: customer.name,
+                bookingId,
+                totalAmount: inputTotal
+            }).catch((err) => console.error('Failed to send booking confirmation email:', err));
+        }
 
         // 6. Success Response
         return res.status(200).json({

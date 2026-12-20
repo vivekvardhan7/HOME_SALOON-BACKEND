@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { supabase } from '../lib/supabase';
 import { authenticate } from '../middleware/auth';
 import { authorizeAdmin } from '../middleware/authorizeAdmin';
+import { sendPaymentCollectedThankYouEmail } from '../lib/customerEmails';
 
 const router = Router();
 
@@ -68,7 +69,7 @@ router.patch('/at-salon-services/:id/mark-cod-collected', authenticate, authoriz
 
         const { data: order, error: fetchError } = await supabase
             .from('vendor_orders')
-            .select('id, payment_method, payment_status')
+            .select('id, payment_method, payment_status, customer_name, customer_email, total_amount')
             .eq('id', id)
             .single();
 
@@ -88,6 +89,15 @@ router.patch('/at-salon-services/:id/mark-cod-collected', authenticate, authoriz
             .single();
 
         if (error) throw error;
+
+        if (order.customer_email) {
+            sendPaymentCollectedThankYouEmail({
+                to: order.customer_email,
+                customerName: order.customer_name || order.customer_email.split('@')[0],
+                bookingId: id,
+                totalAmount: Number(order.total_amount) || 0
+            }).catch((err) => console.error('Failed to send thank-you email:', err));
+        }
 
         res.json({ success: true, data: updated });
     } catch (error: any) {
