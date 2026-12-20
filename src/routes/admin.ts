@@ -3,6 +3,7 @@ import { authenticate, requireRole } from '../middleware/auth';
 import bcrypt from 'bcryptjs';
 
 import { supabase } from '../lib/supabase';
+import { getPendingVendorsHandler, approveVendorHandler, rejectVendorHandler } from './manager-routes';
 
 const router = express.Router();
 
@@ -403,6 +404,13 @@ router.patch('/users/:userId/status', protect, async (req, res) => {
     });
   }
 });
+
+// Pending vendor applications (signed up, not yet approved — so they have no
+// row in the `vendor` table yet). Reuses the same handlers as the manager
+// dashboard so admin and manager both see and act on the same applications.
+router.get('/vendors/pending', protect, getPendingVendorsHandler);
+router.patch('/vendors/:id/approve', protect, approveVendorHandler);
+router.patch('/vendors/:id/reject', protect, rejectVendorHandler);
 
 // Get all vendors with comprehensive data
 router.get('/vendors', protect, async (req, res) => {

@@ -3,6 +3,7 @@ import { authenticateManager } from '../middleware/auth';
 import type { AuthenticatedRequest } from '../middleware/auth';
 
 import { supabase } from '../lib/supabase';
+import { sendVendorApprovedEmail } from '../lib/vendorEmails';
 
 const router = express.Router();
 console.log('✅ Loaded Manager Routes Module (manager-routes.ts)');
@@ -183,7 +184,8 @@ router.get('/dashboard', protect, async (req: AuthenticatedRequest, res: express
 });
 
 // Get pending vendors with full details (New Flow: From Users + Metadata via RPC)
-router.get('/vendors/pending', protect, async (req: AuthenticatedRequest, res: express.Response) => {
+// Exported so admin.ts can mount the same handler for the admin dashboard.
+export const getPendingVendorsHandler = async (req: express.Request, res: express.Response) => {
   try {
     console.log('📋 Fetching pending vendors using RPC...');
 
@@ -274,7 +276,9 @@ router.get('/vendors/pending', protect, async (req: AuthenticatedRequest, res: e
       error: error.message
     });
   }
-});
+};
+
+router.get('/vendors/pending', protect, getPendingVendorsHandler);
 
 // Get all vendors with comprehensive data (for manager)
 router.get('/vendors', protect, async (req: AuthenticatedRequest, res: express.Response) => {
@@ -975,7 +979,7 @@ router.get('/vendors/:id/details', protect, async (req: AuthenticatedRequest, re
   }
 });
 
-const approveVendorHandler = async (req: express.Request, res: express.Response) => {
+export const approveVendorHandler = async (req: express.Request, res: express.Response) => {
   try {
     const { id } = req.params; // User ID
     console.log(`📋 Approving vendor (Creating Profile via RPC): ${id}`);
@@ -1027,6 +1031,21 @@ const approveVendorHandler = async (req: express.Request, res: express.Response)
 
     console.log(`✅ Vendor ${vendorId} approved and active.`);
 
+    // 4. Notify the vendor by email (best-effort, same mail system as customer emails)
+    const { data: approvedUser } = await supabase
+      .from('users')
+      .select('email, first_name')
+      .eq('id', id)
+      .single();
+
+    if (approvedUser?.email) {
+      sendVendorApprovedEmail({
+        to: approvedUser.email,
+        firstName: approvedUser.first_name || 'there',
+        shopName: safeMeta.shop_name || safeMeta.shopname || 'your shop'
+      }).catch((err) => console.error('Failed to send vendor approval email:', err));
+    }
+
     res.json({
       success: true,
       message: 'Vendor approved successfully',
@@ -1045,7 +1064,7 @@ const approveVendorHandler = async (req: express.Request, res: express.Response)
 router.patch('/vendors/:id/approve', protect, approveVendorHandler);
 router.patch('/vendor/:id/approve', protect, approveVendorHandler);
 
-const rejectVendorHandler = async (req: express.Request, res: express.Response) => {
+export const rejectVendorHandler = async (req: express.Request, res: express.Response) => {
   try {
     const { id } = req.params; // User ID
     const { reason } = req.body;
