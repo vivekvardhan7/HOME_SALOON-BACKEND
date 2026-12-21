@@ -284,8 +284,8 @@ router.get('/vendors/search', requireAuth, requireRole(['CUSTOMER']), async (req
         user:users!user_id (first_name, last_name),
         services (
           *,
-          categories:service_categories (
-            category:categories (*)
+          categories:service_category_map (
+            category:service_categories (*)
           )
         ),
         reviews (
@@ -349,6 +349,7 @@ router.get('/vendors/search', requireAuth, requireRole(['CUSTOMER']), async (req
       }
     });
   } catch (error) {
+    console.error('Error searching vendors:', error);
     res.status(500).json({ success: false, message: 'Failed to search vendors' });
   }
 });
@@ -365,8 +366,8 @@ router.get('/vendors/:id', requireAuth, requireRole(['CUSTOMER']), async (req: A
         user:users!user_id (first_name, last_name, phone),
         services (
           *,
-          categories:service_categories (
-            category:categories (*)
+          categories:service_category_map (
+            category:service_categories (*)
           ),
           addons:service_addons (
             addon:addons (*)
