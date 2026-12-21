@@ -19,7 +19,9 @@ app.use(cors({
     "http://localhost:5173",
     "https://homebonzenga.com",
     "https://www.homebonzenga.com",
-    "http://localhost:3003"
+    "http://localhost:3003",
+    // Expo's web dev server (homebonzenga-app, the customer mobile app, run as `expo start --web`)
+    "http://localhost:8081"
   ],
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
