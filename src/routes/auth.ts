@@ -283,6 +283,34 @@ router.get('/vendor-status/:supabaseUserId', async (req, res) => {
   }
 });
 
+// Pre-signup check: one email maps to exactly one account/role (public.users.email
+// is UNIQUE and role is set once, never changed by the auth-sync trigger). Lets a
+// signup form block early with a clear message instead of letting Supabase Auth's
+// signUp silently no-op (confirmed email) or reuse the existing row (unconfirmed
+// email) — either of which can leave a second app logging into the first one's
+// account. Read-only, rate-limited since it is unauthenticated and email-enumerating.
+router.get('/check-email', rateLimitMiddleware, async (req, res) => {
+  try {
+    const email = String(req.query.email || '').trim().toLowerCase();
+    if (!email) {
+      return res.status(400).json({ success: false, message: 'email is required' });
+    }
+
+    const { data: existing, error } = await supabase
+      .from('users')
+      .select('role')
+      .eq('email', email)
+      .maybeSingle();
+
+    if (error) throw error;
+
+    res.json({ success: true, data: { exists: !!existing, role: existing?.role ?? null } });
+  } catch (error: any) {
+    console.error('Error checking email:', error);
+    res.status(500).json({ success: false, message: 'Failed to check email' });
+  }
+});
+
 // Static admin login. Credential lives in ADMIN_EMAIL / ADMIN_PASSWORD_HASH
 // (env vars, never in source) and is checked with bcrypt, not a plaintext
 // equality check. MANAGER is handled separately via system_credentials table.
