@@ -220,6 +220,7 @@ export const getPendingVendorsHandler = async (req: express.Request, res: expres
             city: '',
             state: '',
             zipCode: '',
+            shopImageUrl: null,
             status: user.status,
             createdAt: user.created_at,
             updatedAt: user.updated_at,
@@ -238,6 +239,7 @@ export const getPendingVendorsHandler = async (req: express.Request, res: expres
           city: String(safeMeta.city || ''),
           state: String(safeMeta.state || ''),
           zipCode: String(safeMeta.zip_code || safeMeta.zipCode || ''),
+          shopImageUrl: safeMeta.shop_image_url || null,
           status: user.status,
           createdAt: user.created_at,
           updatedAt: user.updated_at,
@@ -997,12 +999,24 @@ export const approveVendorHandler = async (req: express.Request, res: express.Re
     // Check if exists
     const { data: existingVendor } = await supabase
       .from('vendor')
-      .select('id')
+      .select('id, shop_image_url')
       .eq('user_id', id)
       .single();
 
     let vendorId = existingVendor?.id;
     const safeMeta = meta || {};
+
+    // A shop photo is mandatory before a vendor can be approved — it may already
+    // be on the vendor row (re-approval / edited since last review) or still
+    // staged on the signup metadata (POST /vendor/:vendorId/shop-image writes it
+    // to metadata until the vendor row itself exists).
+    const shopImageUrl = existingVendor?.shop_image_url || safeMeta.shop_image_url || null;
+    if (!shopImageUrl) {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot approve this vendor: a shop photo is required. Ask the vendor to upload one first (Vendor Dashboard > Pending Approval).'
+      });
+    }
 
     if (!existingVendor) {
       // Insert new vendor record
@@ -1014,6 +1028,7 @@ export const approveVendorHandler = async (req: express.Request, res: express.Re
         city: safeMeta.city,
         state: safeMeta.state,
         zip_code: safeMeta.zip_code || safeMeta.zipCode,
+        shop_image_url: shopImageUrl,
         latitude: parseFloat(safeMeta.latitude || '0') || null,
         longitude: parseFloat(safeMeta.longitude || '0') || null,
         status: 'APPROVED'

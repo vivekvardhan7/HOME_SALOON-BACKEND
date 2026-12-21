@@ -1,10 +1,17 @@
 import { Router } from 'express';
 import { supabase } from '../lib/supabase';
 import { checkVendorApproved } from '../middleware/vendorApproval';
+import multer from 'multer';
 
 import { authenticate } from '../middleware/auth';
 
 const router = Router();
+
+// Same memory-storage pattern as vendor-services.ts / vendor-products.ts.
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
 
 // Test endpoint to verify route is working
 router.get('/test', (req, res) => {
@@ -104,6 +111,7 @@ router.get('/:vendorId/profile', authenticate, async (req, res) => {
       city: String(vendor.city || ''),
       state: String(vendor.state || ''),
       zipCode: String(vendor.zipCode || ''),
+      shopImageUrl: vendor.shop_image_url || null,
       status: String(vendor.status || 'PENDING'),
       emailVerified: Boolean(vendor.emailVerified),
       rejectionReason: vendor.rejectionReason || null,
@@ -200,6 +208,88 @@ router.put('/:vendorId/profile', authenticate, async (req, res) => {
   } catch (error) {
     console.error('Error updating vendor profile:', error);
     res.status(500).json({ message: 'Internal server error' });
+  }
+});
+
+// Mandatory shop photo — required before a vendor can be approved
+// (see approveVendorHandler in manager-routes.ts). Works whether or not the
+// `vendor` table row exists yet: before approval there usually isn't one, so
+// the URL is staged on the auth user's metadata and picked up from there when
+// the vendor row is finally created at approval time.
+router.get('/:vendorId/shop-image', authenticate, async (req, res) => {
+  try {
+    const { vendorId: userId } = req.params;
+
+    const { data: vendorRow } = await supabase
+      .from('vendor')
+      .select('shop_image_url')
+      .eq('user_id', userId)
+      .single();
+
+    if (vendorRow?.shop_image_url) {
+      return res.json({ success: true, data: { imageUrl: vendorRow.shop_image_url } });
+    }
+
+    const { data: authUser, error: getUserError } = await supabase.auth.admin.getUserById(userId);
+    if (getUserError) throw getUserError;
+
+    res.json({ success: true, data: { imageUrl: authUser.user?.user_metadata?.shop_image_url || null } });
+  } catch (error: any) {
+    console.error('Error fetching shop image:', error);
+    res.status(500).json({ success: false, message: 'Failed to fetch shop image' });
+  }
+});
+
+router.post('/:vendorId/shop-image', authenticate, upload.single('image'), async (req, res) => {
+  try {
+    const { vendorId: userId } = req.params;
+    const file = req.file;
+
+    if (!file) {
+      return res.status(400).json({ success: false, message: 'Image file is required' });
+    }
+
+    const fileExt = file.originalname.split('.').pop() || 'jpg';
+    const filePath = `shops/${userId}/${Date.now()}-${Math.floor(Math.random() * 1000)}.${fileExt}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from('product-images') // Reusing the already-configured bucket (same as vendor-services.ts).
+      .upload(filePath, file.buffer, { contentType: file.mimetype, upsert: true });
+
+    if (uploadError) {
+      console.error('Shop image upload failed:', uploadError);
+      return res.status(400).json({ success: false, message: `Image upload failed: ${uploadError.message}` });
+    }
+
+    const { data: { publicUrl } } = supabase.storage.from('product-images').getPublicUrl(filePath);
+
+    // If the vendor row already exists (re-upload after approval, or a
+    // previously-approved vendor updating their photo), that's the permanent
+    // source of truth — update it directly.
+    const { data: vendorRow } = await supabase
+      .from('vendor')
+      .select('id')
+      .eq('user_id', userId)
+      .single();
+
+    if (vendorRow) {
+      await supabase.from('vendor').update({ shop_image_url: publicUrl }).eq('id', vendorRow.id);
+    }
+
+    // Always also stage it on the auth user's metadata (same pattern already
+    // used for shop_name/address/etc.), so it survives into `vendor.shop_image_url`
+    // once approveVendorHandler creates the real row for a still-pending vendor.
+    const { data: authUser, error: getUserError } = await supabase.auth.admin.getUserById(userId);
+    if (getUserError) throw getUserError;
+
+    await supabase.auth.admin.updateUserById(userId, {
+      user_metadata: { ...authUser.user?.user_metadata, shop_image_url: publicUrl },
+    });
+
+    res.json({ success: true, data: { imageUrl: publicUrl } });
+  } catch (error: any) {
+    console.error('Error uploading shop image:', error);
+    res.status(500).json({ success: false, message: 'Failed to upload shop image' });
   }
 });
 
